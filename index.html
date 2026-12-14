@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="提词器">
+<meta name="theme-color" content="#000000">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>提词器</title>
+<style>
+  :root { --fs: 30px; --bg: 0.25; --ph: 260px; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden;
+    overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  button:disabled { opacity: .35; }
+
+  #cam { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #111; }
+  #cam.mirror { transform: scaleX(-1); }
+  #camNotice {
+    position: fixed; left: 24px; right: 24px; top: 55%; transform: translateY(-50%);
+    text-align: center; color: rgba(255,255,255,.65); font-size: 15px; line-height: 1.6;
+  }
+
+  #ui {
+    position: fixed; inset: 0; display: flex; flex-direction: column; gap: 10px; pointer-events: none;
+    padding: calc(env(safe-area-inset-top) + 6px) 10px calc(env(safe-area-inset-bottom) + 12px);
+  }
+  #ui > * { pointer-events: auto; }
+  .spacer { flex: 1; pointer-events: none !important; }
+
+  /* 提词板 */
+  #prompter {
+    position: relative; height: var(--ph); flex: none; border-radius: 16px; overflow: hidden;
+    background: rgba(0,0,0,var(--bg)); touch-action: none;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 8%, #000 85%, transparent 100%);
+            mask-image: linear-gradient(to bottom, transparent 0, #000 8%, #000 85%, transparent 100%);
+  }
+  #track { position: absolute; left: 0; right: 0; top: 0; padding: 0 16px; will-change: transform; }
+  #text {
+    font-size: var(--fs); font-weight: 600; line-height: 1.32; white-space: pre-wrap; word-break: break-word;
+    text-shadow: 0 1px 2px rgba(0,0,0,.95), 0 0 6px rgba(0,0,0,.65);
+  }
+  #text.mirror { transform: scaleX(-1); }
+  #marker { position: absolute; left: 3px; font-size: 9px; color: rgba(255, 214, 10, .9); pointer-events: none; }
+
+  /* 提词板下方一行 */
+  #statusRow { display: flex; align-items: center; justify-content: space-between; padding: 0 6px; }
+  .side { width: 84px; display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; font-size: 15px; }
+  .side.right { justify-content: flex-end; }
+  .pill {
+    display: flex; align-items: center; gap: 14px; padding: 7px 14px; border-radius: 999px;
+    background: rgba(40,40,40,.45); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+    font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums;
+  }
+  .pill button { font-size: 20px; line-height: 1; padding: 0 4px; }
+  .pill.icon { padding: 6px 10px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #ff3b30; }
+  .hidden { display: none !important; }
+
+  #toast {
+    align-self: center; padding: 8px 14px; border-radius: 999px; font-size: 14px;
+    background: rgba(40,40,40,.6); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+    opacity: 0; transition: opacity .25s; pointer-events: none !important;
+  }
+  #toast.show { opacity: 1; }
+
+  /* 底部按钮 */
+  #controls { display: flex; align-items: flex-end; justify-content: space-between; padding: 0 10px; }
+  .cbtn { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; width: 52px; }
+  .cbtn .circle {
+    width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center;
+    background: rgba(40,40,40,.45); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  }
+  .cbtn svg { width: 20px; height: 20px; fill: #fff; }
+  #recBtn { width: 78px; height: 78px; border-radius: 50%; border: 4px solid #fff; display: grid; place-items: center; }
+  #recBtn .inner { width: 62px; height: 62px; border-radius: 31px; background: #ff3b30; transition: all .2s; }
+  #recBtn.recording .inner { width: 30px; height: 30px; border-radius: 8px; }
+
+  #countdown {
+    position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none;
+    font-size: 120px; font-weight: 700; text-shadow: 0 0 20px rgba(0,0,0,.6);
+  }
+
+  /* 底部弹出面板 */
+  .sheet {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
+    background: rgba(28,28,30,.82); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
+    border-radius: 18px 18px 0 0; padding: 14px 18px calc(env(safe-area-inset-bottom) + 18px);
+    transform: translateY(105%); transition: transform .28s ease; -webkit-user-select: text; user-select: text;
+  }
+  .sheet.open { transform: translateY(0); }
+  .sheet header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .sheet header h2 { margin: 0; font-size: 17px; }
+  .sheet header button { color: #0a84ff; font-size: 17px; }
+  .sheet header button.strong { font-weight: 600; }
+
+  #editor { top: calc(env(safe-area-inset-top) + 20px); display: flex; flex-direction: column; }
+  #editor textarea {
+    flex: 1; width: 100%; resize: none; border: 0; border-radius: 12px; padding: 12px;
+    background: rgba(0,0,0,.35); color: #fff; font-size: 17px; line-height: 1.55; font-family: inherit; outline: none;
+  }
+  .editorBar { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; font-size: 14px; }
+  .editorBar button { color: #0a84ff; font-size: 15px; }
+  .editorBar button.danger { color: #ff453a; }
+  .muted { color: rgba(255,255,255,.55); }
+
+  .row { padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,.08); }
+  .row:last-child { border-bottom: 0; }
+  .row .label { display: flex; justify-content: space-between; font-size: 15px; margin-bottom: 8px; }
+  .row input[type=range] { width: 100%; accent-color: #0a84ff; }
+  .toggle { display: flex; justify-content: space-between; align-items: center; font-size: 15px; }
+  .toggle input { width: 22px; height: 22px; accent-color: #34c759; }
+
+  #result video { width: 100%; max-height: 52vh; border-radius: 12px; background: #000; display: block; }
+  .bigBtn {
+    display: block; width: 100%; margin-top: 12px; padding: 14px; border-radius: 12px;
+    background: #0a84ff; color: #fff; font-size: 17px; font-weight: 600; text-align: center;
+  }
+  .bigBtn.secondary { background: rgba(255,255,255,.12); }
+  .hint { font-size: 13px; line-height: 1.5; margin-top: 10px; }
+</style>
+</head>
+<body>
+
+<video id="cam" playsinline autoplay muted></video>
+<div id="camNotice" class="hidden"></div>
+
+<div id="ui">
+  <div id="prompter">
+    <div id="track"><div id="text"></div></div>
+    <div id="marker">▶</div>
+  </div>
+
+  <div id="statusRow">
+    <div class="side" id="timerBox"><span class="dot hidden" id="recDot"></span><span id="timer"></span></div>
+    <div class="pill">
+      <button id="slower" aria-label="减速">−</button>
+      <span id="speedLabel">220 字/分</span>
+      <button id="faster" aria-label="加速">+</button>
+    </div>
+    <div class="side right">
+      <button id="flipBtn" class="pill icon" aria-label="翻转镜头">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="#fff"><path d="M9 4 7.2 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.2L15 4H9zm3 4a5 5 0 0 1 4.9 4H19l-3 3.2-3-3.2h1.8A3 3 0 0 0 12 10a3 3 0 0 0-1.7.5L9 9.1A5 5 0 0 1 12 8zm-4 3.8 3 3.2H9.2A3 3 0 0 0 12 16c.6 0 1.2-.2 1.7-.5l1.3 1.4A5 5 0 0 1 7.1 14H5l3-2.2z"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="spacer"></div>
+  <div id="toast"></div>
+
+  <div id="controls">
+    <button class="cbtn" id="editBtn">
+      <span class="circle"><svg viewBox="0 0 24 24"><path d="M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm7 1.5V9h5.5L13 3.5zM8 13v1.6h8V13H8zm0 3.4V18h6v-1.6H8z"/></svg></span>台词
+    </button>
+    <button class="cbtn" id="settingsBtn">
+      <span class="circle"><svg viewBox="0 0 24 24"><path d="M3 6h9.2a2.8 2.8 0 0 1 5.6 0H21v1.8h-3.2a2.8 2.8 0 0 1-5.6 0H3V6zm0 10.2h3.2a2.8 2.8 0 0 1 5.6 0H21V18h-9.2a2.8 2.8 0 0 1-5.6 0H3v-1.8z"/></svg></span>设置
+    </button>
+    <button id="recBtn" aria-label="录制"><span class="inner"></span></button>
+    <button class="cbtn" id="playBtn">
+      <span class="circle"><svg viewBox="0 0 24 24" id="playIcon"><path d="M7 4.5v15l12.5-7.5z"/></svg></span><span id="playLabel">滚动</span>
+    </button>
+    <button class="cbtn" id="resetBtn">
+      <span class="circle"><svg viewBox="0 0 24 24"><path d="M5 4h2.2v16H5zM20 4v16L8.5 12z"/></svg></span>开头
+    </button>
+  </div>
+</div>
+
+<div id="countdown" class="hidden"></div>
+
+<!-- 台词编辑 -->
+<div id="editor" class="sheet">
+  <header>
+    <button id="editCancel">取消</button>
+    <h2>台词</h2>
+    <button id="editDone" class="strong">完成</button>
+  </header>
+  <textarea id="scriptInput" placeholder="把要讲的台词粘贴到这里"></textarea>
+  <div class="editorBar">
+    <button id="pasteBtn">粘贴替换</button>
+    <span class="muted" id="scriptStats"></span>
+    <button id="clearBtn" class="danger">清空</button>
+  </div>
+</div>
+
+<!-- 设置 -->
+<div id="settings" class="sheet">
+  <header>
+    <span style="width:40px"></span>
+    <h2>设置</h2>
+    <button id="settingsDone" class="strong">完成</button>
+  </header>
+  <div class="row"><div class="label"><span>语速</span><span class="muted" id="cpmVal"></span></div>
+    <input type="range" id="cpmIn" min="80" max="500" step="10"></div>
+  <div class="row"><div class="label"><span>字号</span><span class="muted" id="fsVal"></span></div>
+    <input type="range" id="fsIn" min="18" max="64" step="1"></div>
+  <div class="row"><div class="label"><span>背景深浅</span><span class="muted" id="bgVal"></span></div>
+    <input type="range" id="bgIn" min="0" max="0.8" step="0.05"></div>
+  <div class="row"><div class="label"><span>提词板高度</span><span class="muted" id="phVal"></span></div>
+    <input type="range" id="phIn" min="140" max="520" step="10"></div>
+  <div class="row toggle"><span>文字左右镜像（配合反光提词玻璃用）</span><input type="checkbox" id="mirrorIn"></div>
+  <div class="row toggle"><span>开拍前倒数 3 秒</span><input type="checkbox" id="countdownIn"></div>
+  <div class="row muted" style="font-size:13px" id="camInfo"></div>
+</div>
+
+<!-- 录完 -->
+<div id="result" class="sheet">
+  <header>
+    <span style="width:40px"></span>
+    <h2>录好了</h2>
+    <button id="resultClose">关闭</button>
+  </header>
+  <video id="resultVideo" playsinline controls></video>
+  <button class="bigBtn" id="saveBtn">保存到相册</button>
+  <button class="bigBtn secondary" id="retakeBtn">不要了，重录</button>
+  <div class="hint muted">点「保存到相册」后，在弹出的菜单里选「存储视频」。关闭这个面板前没保存的话，视频会丢失。</div>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+
+  const SAMPLE = `这是提词器的示例台词。点左下角「台词」，把你要讲的内容粘贴进来。
+
+点红色按钮开始录像，台词会在倒数三秒后自动开始匀速往下滚，停止录像时滚动也会停。
+
+提词板就在屏幕最上面，离前置摄像头最近，看着字讲话，眼神基本就是在看镜头。
+
+语速按「字每分钟」算，正常口播大概两百到两百五十字每分钟。觉得跟不上，就点下面的减号；觉得太慢，就点加号，录制中也能调。
+
+单击提词板可以暂停或继续，上下拖动可以手动调位置。黄色小三角是阅读线，读到这一行就对了。`;
+
+  // ---------- 设置存储 ----------
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem('tp.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem('tp.' + k, JSON.stringify(v)); } catch {} },
+  };
+  const S = {
+    script: store.get('script', SAMPLE),
+    cpm: store.get('cpm', 220),
+    fontSize: store.get('fontSize', 30),
+    bg: store.get('bg', 0.25),
+    height: store.get('height', 260),
+    mirror: store.get('mirror', false),
+    countdown: store.get('countdown', true),
+  };
+  const save = k => store.set(k, S[k]);
+
+  const countChars = s => s.replace(/\s/g, '').length;
+
+  // ---------- 匀速滚动 ----------
+  // 每帧按真实经过的时间推进，掉帧不会变慢；速度 = 每字平均高度 × 每秒字数，改字号不改语速
+  let offset = 0, running = false, lastT = null, pxPerSec = 0, maxOffset = 0, readingLine = 0, dragging = false;
+
+  function layout() {
+    const root = document.documentElement.style;
+    root.setProperty('--fs', S.fontSize + 'px');
+    root.setProperty('--bg', S.bg);
+    root.setProperty('--ph', S.height + 'px');
+    $('text').classList.toggle('mirror', S.mirror);
+    const ph = $('prompter').clientHeight;
+    readingLine = ph * 0.25;
+    const h = $('text').offsetHeight;
+    maxOffset = h;
+    const chars = countChars(S.script);
+    pxPerSec = chars ? (S.cpm / 60) * (h / chars) : 0;
+    offset = Math.min(offset, maxOffset);
+    $('marker').style.top = (readingLine + S.fontSize * 0.66 - 6) + 'px';
+    $('speedLabel').textContent = S.cpm + ' 字/分';
+    render();
+  }
+  function render() {
+    $('track').style.transform = `translate3d(0, ${readingLine - offset}px, 0)`;
+  }
+  function frame(t) {
+    if (!running) return;
+    if (lastT !== null && !dragging) {
+      offset += pxPerSec * (t - lastT) / 1000;
+      if (offset >= maxOffset) { offset = maxOffset; render(); stopScroll(); return; }
+      render();
+    }
+    lastT = t;
+    requestAnimationFrame(frame);
+  }
+  function startScroll() {
+    if (running) return;
+    if (maxOffset > 0 && offset >= maxOffset) offset = 0;
+    running = true; lastT = null;
+    requestAnimationFrame(frame);
+    updatePlay();
+  }
+  function stopScroll() { running = false; lastT = null; updatePlay(); }
+  function toggleScroll() { running ? stopScroll() : startScroll(); }
+  function resetScroll() { stopScroll(); offset = 0; render(); }
+  function updatePlay() {
+    $('playIcon').innerHTML = running
+      ? '<path d="M6 4h4.5v16H6zM13.5 4H18v16h-4.5z"/>'
+      : '<path d="M7 4.5v15l12.5-7.5z"/>';
+    $('playLabel').textContent = running ? '暂停' : '滚动';
+  }
+
+  // 单击暂停/继续，拖动手动调位置
+  let press = null;
+  const prompter = $('prompter');
+  prompter.addEventListener('pointerdown', e => {
+    press = { y: e.clientY, off: offset, moved: false };
+    prompter.setPointerCapture(e.pointerId);
+  });
+  prompter.addEventListener('pointermove', e => {
+    if (!press) return;
+    const dy = e.clientY - press.y;
+    if (!press.moved && Math.abs(dy) > 6) { press.moved = true; dragging = true; }
+    if (press.moved) { offset = Math.max(0, Math.min(maxOffset, press.off - dy)); render(); }
+  });
+  const endPress = cancelled => {
+    if (press && !press.moved && !cancelled) toggleScroll();
+    press = null; dragging = false;
+  };
+  prompter.addEventListener('pointerup', () => endPress(false));
+  prompter.addEventListener('pointercancel', () => endPress(true));
+
+  // ---------- 提示 ----------
+  let toastTimer;
+  function toast(msg, ms = 3000) {
+    const el = $('toast');
+    el.textContent = msg; el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+  }
+
+  // ---------- 相机 ----------
+  let stream = null, facing = 'user', camReady = false;
+  const cam = $('cam');
+
+  function notice(msg) {
+    const n = $('camNotice');
+    n.textContent = msg; n.classList.toggle('hidden', !msg);
+  }
+
+  async function startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      notice('当前环境不能使用摄像头：请用 iPhone 的 Safari 通过 https 网址打开。');
+      return;
+    }
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    camReady = false; updateRec();
+    const video = { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video, audio: true });
+    } catch (e) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+        toast('没有麦克风权限，录出来的视频会没有声音', 4000);
+      } catch (e2) {
+        notice(e2.name === 'NotAllowedError'
+          ? '没有相机权限。请到 设置 > Safari > 相机 改为「允许」，或点地址栏左边的「大小」按钮 > 网站设置 打开相机，然后刷新。'
+          : '打不开摄像头：' + (e2.message || e2.name));
+        return;
+      }
+    }
+    notice('');
+    cam.srcObject = stream;
+    cam.classList.toggle('mirror', facing === 'user');
+    try { await cam.play(); } catch {}
+    camReady = true; updateRec();
+    const s = stream.getVideoTracks()[0].getSettings();
+    $('camInfo').textContent = `摄像头：${facing === 'user' ? '前置' : '后置'} · ${s.width || '?'}×${s.height || '?'} · ${Math.round(s.frameRate || 0) || '?'} 帧`;
+  }
+
+  $('flipBtn').onclick = () => {
+    if (recording) return;
+    facing = facing === 'user' ? 'environment' : 'user';
+    startCamera();
+  };
+
+  // ---------- 录制 ----------
+  let recorder = null, chunks = [], recording = false, recStart = 0, timerId = null, lastFile = null, lastUrl = null, counting = false;
+
+  function pickMime() {
+    if (!window.MediaRecorder) return null;
+    const list = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'];
+    return list.find(m => MediaRecorder.isTypeSupported(m)) || '';
+  }
+
+  function updateRec() {
+    $('recBtn').classList.toggle('recording', recording);
+    $('recBtn').disabled = !camReady && !recording;
+    $('flipBtn').disabled = recording;
+    $('editBtn').disabled = recording;
+    $('recDot').classList.toggle('hidden', !recording);
+    if (!recording) $('timer').textContent = '';
+  }
+
+  function fmt(sec) {
+    sec = Math.max(0, Math.floor(sec));
+    return String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
+  }
+
+  function startRecording() {
+    const mime = pickMime();
+    if (mime === null) { toast('这个浏览器不支持录像，请用 iOS 14.5 以上的 Safari'); return; }
+    chunks = [];
+    try {
+      recorder = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: 8_000_000, audioBitsPerSecond: 128_000 });
+    } catch {
+      recorder = new MediaRecorder(stream);
+    }
+    recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    recorder.onstop = onRecordingDone;
+    recorder.start(1000);
+    recording = true; recStart = performance.now();
+    timerId = setInterval(() => { $('timer').textContent = fmt((performance.now() - recStart) / 1000); }, 250);
+    $('timer').textContent = '00:00';
+    updateRec();
+    startScroll();
+    keepAwake();
+  }
+
+  function stopRecording() {
+    if (!recording) return;
+    recording = false;
+    clearInterval(timerId);
+    try { recorder.stop(); } catch {}
+    stopScroll();
+    updateRec();
+  }
+
+  function onRecordingDone() {
+    const type = (recorder && recorder.mimeType) || (chunks[0] && chunks[0].type) || 'video/mp4';
+    const blob = new Blob(chunks, { type });
+    if (!blob.size) { toast('录制失败：没有录到内容'); return; }
+    const ext = type.includes('mp4') ? 'mp4' : 'webm';
+    const d = new Date(), p = n => String(n).padStart(2, '0');
+    const name = `teleprompter-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.${ext}`;
+    lastFile = new File([blob], name, { type: type.split(';')[0] });
+    if (lastUrl) URL.revokeObjectURL(lastUrl);
+    lastUrl = URL.createObjectURL(lastFile);
+    $('resultVideo').src = lastUrl;
+    openSheet('result');
+  }
+
+  async function countdownThen(fn) {
+    counting = true;
+    const el = $('countdown');
+    el.classList.remove('hidden');
+    for (let n = 3; n >= 1; n--) {
+      el.textContent = n;
+      await new Promise(r => setTimeout(r, 1000));
+    }
+    el.classList.add('hidden');
+    counting = false;
+    fn();
+  }
+
+  $('recBtn').onclick = () => {
+    if (recording) { stopRecording(); return; }
+    if (!camReady || counting) return;
+    S.countdown ? countdownThen(startRecording) : startRecording();
+  };
+
+  $('saveBtn').onclick = async () => {
+    if (!lastFile) return;
+    if (navigator.canShare && navigator.canShare({ files: [lastFile] })) {
+      try { await navigator.share({ files: [lastFile] }); return; }
+      catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const a = document.createElement('a');
+    a.href = lastUrl; a.download = lastFile.name;
+    document.body.appendChild(a); a.click(); a.remove();
+  };
+  const discardResult = () => {
+    closeSheet('result');
+    $('resultVideo').pause();
+    $('resultVideo').removeAttribute('src');
+    if (lastUrl) { URL.revokeObjectURL(lastUrl); lastUrl = null; }
+    lastFile = null;
+  };
+  $('resultClose').onclick = discardResult;
+  $('retakeBtn').onclick = () => { discardResult(); resetScroll(); };
+
+  // 切到后台时停止录制，避免录出半截坏文件
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { stopRecording(); stopScroll(); }
+    else keepAwake();
+  });
+
+  // 录制和滚动时不锁屏
+  let wakeLock = null;
+  async function keepAwake() {
+    try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch {}
+  }
+
+  // ---------- 面板 ----------
+  function openSheet(id) { $(id).classList.add('open'); }
+  function closeSheet(id) { $(id).classList.remove('open'); }
+
+  // 台词编辑
+  const input = $('scriptInput');
+  function updateStats() {
+    const n = countChars(input.value);
+    const sec = Math.round(n / Math.max(S.cpm, 1) * 60);
+    $('scriptStats').textContent = `${n} 字 · 约 ${sec >= 60 ? Math.floor(sec / 60) + ' 分 ' + (sec % 60) + ' 秒' : sec + ' 秒'}`;
+  }
+  $('editBtn').onclick = () => { input.value = S.script; updateStats(); openSheet('editor'); keepAwake(); };
+  input.addEventListener('input', updateStats);
+  $('editCancel').onclick = () => { input.blur(); closeSheet('editor'); };
+  $('editDone').onclick = () => {
+    input.blur();
+    S.script = input.value; save('script');
+    $('text').textContent = S.script;
+    resetScroll(); layout();
+    closeSheet('editor');
+  };
+  $('pasteBtn').onclick = async () => {
+    try { const t = await navigator.clipboard.readText(); if (t) { input.value = t; updateStats(); } }
+    catch { toast('读不到剪贴板：请长按输入框，手动粘贴'); }
+  };
+  $('clearBtn').onclick = () => { input.value = ''; updateStats(); input.focus(); };
+
+  // 设置
+  const bind = (id, key, valId, show, parse = Number) => {
+    const el = $(id);
+    el.value = S[key];
+    $(valId).textContent = show(S[key]);
+    el.addEventListener('input', () => {
+      S[key] = parse(el.value); save(key);
+      $(valId).textContent = show(S[key]);
+      layout();
+    });
+  };
+  bind('cpmIn', 'cpm', 'cpmVal', v => v + ' 字/分钟');
+  bind('fsIn', 'fontSize', 'fsVal', v => v);
+  bind('bgIn', 'bg', 'bgVal', v => v == 0 ? '全透明' : Math.round(v * 100) + '%');
+  bind('phIn', 'height', 'phVal', v => v);
+  $('mirrorIn').checked = S.mirror;
+  $('mirrorIn').onchange = e => { S.mirror = e.target.checked; save('mirror'); layout(); };
+  $('countdownIn').checked = S.countdown;
+  $('countdownIn').onchange = e => { S.countdown = e.target.checked; save('countdown'); };
+  $('settingsBtn').onclick = () => openSheet('settings');
+  $('settingsDone').onclick = () => closeSheet('settings');
+
+  // 语速微调
+  const setCpm = v => {
+    S.cpm = Math.max(80, Math.min(500, v)); save('cpm');
+    $('cpmIn').value = S.cpm; $('cpmVal').textContent = S.cpm + ' 字/分钟';
+    layout();
+  };
+  $('slower').onclick = () => setCpm(S.cpm - 10);
+  $('faster').onclick = () => setCpm(S.cpm + 10);
+
+  $('playBtn').onclick = () => { toggleScroll(); keepAwake(); };
+  $('resetBtn').onclick = resetScroll;
+
+  // ---------- 启动 ----------
+  $('text').textContent = S.script;
+  layout();
+  updateRec();
+  window.addEventListener('resize', layout);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(layout);
+  startCamera();
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
+</script>
+</body>
+</html>
