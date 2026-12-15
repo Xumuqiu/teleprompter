@@ -207,6 +207,7 @@
     <input type="range" id="phIn" min="140" max="520" step="10"></div>
   <div class="row toggle"><span>文字左右镜像（配合反光提词玻璃用）</span><input type="checkbox" id="mirrorIn"></div>
   <div class="row toggle"><span>开拍前倒数 3 秒</span><input type="checkbox" id="countdownIn"></div>
+  <div class="row toggle"><span>录 60 帧（更流畅；更耗电、更热、文件约大一半）</span><input type="checkbox" id="fps60In"></div>
   <div class="row muted" style="font-size:13px" id="camInfo"></div>
 </div>
 
@@ -250,6 +251,7 @@
     height: store.get('height', 260),
     mirror: store.get('mirror', false),
     countdown: store.get('countdown', true),
+    fps60: store.get('fps60', false),
   };
   const save = k => store.set(k, S[k]);
 
@@ -351,7 +353,7 @@
     }
     if (stream) stream.getTracks().forEach(t => t.stop());
     camReady = false; updateRec();
-    const video = { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
+    const video = { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: S.fps60 ? 60 : 30 } };
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video, audio: true });
     } catch (e) {
@@ -371,7 +373,27 @@
     try { await cam.play(); } catch {}
     camReady = true; updateRec();
     const s = stream.getVideoTracks()[0].getSettings();
-    $('camInfo').textContent = `摄像头：${facing === 'user' ? '前置' : '后置'} · ${s.width || '?'}×${s.height || '?'} · ${Math.round(s.frameRate || 0) || '?'} 帧`;
+    const base = `摄像头：${facing === 'user' ? '前置' : '后置'} · ${s.width || '?'}×${s.height || '?'} · 设定 ${Math.round(s.frameRate || 0) || '?'} 帧`;
+    $('camInfo').textContent = base + ' · 实测中…';
+    const measured = await measureFps();
+    $('camInfo').textContent = base + (measured ? ` · 实测约 ${measured} 帧` : '');
+    return measured;
+  }
+
+  // 实测画面每秒到达多少帧（getSettings 报的是设定值，不一定是真实值）
+  function measureFps(ms = 2000) {
+    return new Promise(resolve => {
+      if (!cam.requestVideoFrameCallback) return resolve(null);
+      let t0 = null, n0 = 0, count = 0;
+      const cb = (now, meta) => {
+        const n = meta && meta.presentedFrames != null ? meta.presentedFrames : ++count;
+        if (t0 === null) { t0 = now; n0 = n; }
+        else if (now - t0 >= ms) return resolve(Math.round((n - n0) * 1000 / (now - t0)));
+        cam.requestVideoFrameCallback(cb);
+      };
+      cam.requestVideoFrameCallback(cb);
+      setTimeout(() => resolve(null), ms + 2000);
+    });
   }
 
   $('flipBtn').onclick = () => {
@@ -408,7 +430,7 @@
     if (mime === null) { toast('这个浏览器不支持录像，请用 iOS 14.5 以上的 Safari'); return; }
     chunks = [];
     try {
-      recorder = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: 8_000_000, audioBitsPerSecond: 128_000 });
+      recorder = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: S.fps60 ? 12_000_000 : 8_000_000, audioBitsPerSecond: 128_000 });
     } catch {
       recorder = new MediaRecorder(stream);
     }
@@ -543,6 +565,14 @@
   $('mirrorIn').onchange = e => { S.mirror = e.target.checked; save('mirror'); layout(); };
   $('countdownIn').checked = S.countdown;
   $('countdownIn').onchange = e => { S.countdown = e.target.checked; save('countdown'); };
+  $('fps60In').checked = S.fps60;
+  $('fps60In').onchange = async e => {
+    if (recording) { e.target.checked = S.fps60; return; }
+    S.fps60 = e.target.checked; save('fps60');
+    const measured = await startCamera();
+    if (S.fps60 && measured && measured < 50) toast(`这个镜头在 Safari 里实测只有约 ${measured} 帧，给不到 60 帧`, 5000);
+    else if (measured) toast(`已切换，实测约 ${measured} 帧`);
+  };
   $('settingsBtn').onclick = () => openSheet('settings');
   $('settingsDone').onclick = () => closeSheet('settings');
 
